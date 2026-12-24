@@ -227,15 +227,23 @@ __device__ static void test_FC96_barrett88(int96 f, int192 b, unsigned int shift
         square_96_192(&b, a); // b = a^2, b is at most 181.614 bits
         trace_96_192(__FILE__, __LINE__, f, "b", b);
 
+#if defined(TF_IMAD_WIDE)
+        {
+            unsigned int dbl; // dbl = top bit of shifter, from the carry of shifter += shifter (one IADD)
+            asm("add.cc.u32 %0, %0, %0;\n\taddc.u32 %1, 0, 0;" : "+r"(shifter), "=r"(dbl));
+            if (dbl) shl_192(&b); // Optional multiply by 2.  At this point b can be 182.614 bits.
+        }
+#else
         if (shifter & 0x80000000) shl_192(&b); // Optional multiply by 2.  At this point b can be 182.614 bits.
+#endif
 
         a.d0 = __fshift_r(b.d2, b.d3, bit_max64 - 1); // a = b / (2 ^ (bits_in_f - 1)), a can be 95.614 bits
         a.d1 = __fshift_r(b.d3, b.d4, bit_max64 - 1);
         a.d2 = __fshift_r(b.d4, b.d5, bit_max64 - 1);
         trace_96_96(__FILE__, __LINE__, f, "a", a);
 
-        mul_96_192_no_low3(&tmp192, a, u); /* tmp192 = (b / 2 ^ (bits_in_f - 1)) * (2 ^ (95 + bits_in_f) / f)
-                                              (ignore the floor functions for now) */
+        mul_96_192_no_low3_small(&tmp192, a, u); /* tmp192 = (b / 2 ^ (bits_in_f - 1)) * (2 ^ (95 + bits_in_f) / f)
+                                                    (ignore the floor functions for now), a < 2^95.614 */
 
         a.d0 = tmp192.d3; // a = tmp192 / 2^96, which if we do the math simplifies to the quotient: b / f
         a.d1 = tmp192.d4;
@@ -261,8 +269,10 @@ __device__ static void test_FC96_barrett88(int96 f, int192 b, unsigned int shift
            or 88 bits + log2 (7) bits, which is 90.807 bits.  In theory, this kernel can handle
            f values up to 2^88.193. */
 
+#if !defined(TF_IMAD_WIDE) // already shifted above
         // shifter <<= 1;
         shifter += shifter;
+#endif
     }
 
 /*
@@ -357,8 +367,8 @@ __device__ static void test_FC96_barrett87(int96 f, int192 b, unsigned int shift
         a.d2 = __fshift_r(b.d4, b.d5, bit_max64 - 1);
         trace_96_96(__FILE__, __LINE__, f, "a", a);
 
-        mul_96_192_no_low3(&tmp192, a,
-                           u); // tmp192 = (b / 2 ^ (bits_in_f - 1)) * (2 ^ (95 + bits_in_f) / f)     (ignore the floor functions for now)
+        mul_96_192_no_low3_small(&tmp192, a,
+                                 u); // tmp192 = (b / 2 ^ (bits_in_f - 1)) * (2 ^ (95 + bits_in_f) / f)     (ignore the floor functions for now), a < 2^95.614
 
         a.d0 = tmp192.d3; // a = tmp192 / 2^96, which if we do the math simplifies to the quotient: b / f
         a.d1 = tmp192.d4;
@@ -386,11 +396,19 @@ __device__ static void test_FC96_barrett87(int96 f, int192 b, unsigned int shift
         // or 87 bits + log2 (7) bits, which is 89.807 bits.  In theory, this kernel can handle
         // f values up to 2^87.193.
 
+#if defined(TF_IMAD_WIDE)
+        {
+            unsigned int dbl; // dbl = top bit of shifter, from the carry of shifter += shifter (one IADD)
+            asm("add.cc.u32 %0, %0, %0;\n\taddc.u32 %1, 0, 0;" : "+r"(shifter), "=r"(dbl));
+            if (dbl) shl_96(&a); // "optional multiply by 2" as in Prime95 documentation
+        }
+#else
         if (shifter & 0x80000000) shl_96(&a); // "optional multiply by 2" as in Prime95 documentation
         // At this point a can be 90.807 bits.
 
         // shifter <<= 1;
         shifter += shifter;
+#endif
     }
 
     /*#ifndef DEBUG_GPU_MATH
